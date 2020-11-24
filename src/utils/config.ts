@@ -51,14 +51,14 @@ const PRODUCTION_ACCOUNT = {
 
 const THIRD_ACCOUNT_MAP = {
   TXDEV: {
-    extId: "8bea008225dd82616e1f43dcc5c8e3bbbab0d9e5", // a8659e5d496283c5d5ed18b9b51f263bfeeebc79
-    clientId: "Dx9AiLgQEOboyidOWxGoQRSi",
+    extId: "",
+    clientId: "",
     clientSecret: "",
   },
   PRE: {
-    extId: "8bea008225dd82616e1f43dcc5c8e3bbbab0d9e5",
-    clientId: "jBSENo2jINkrlsqu1hJWeaXD",
-    clientSecret: "IIhbtnReNE5pINFgV9NXYhLUlgLAx0HM",
+    extId: "",
+    clientId: "",
+    clientSecret: "",
   },
   PRD: PRODUCTION_ACCOUNT,
 };
