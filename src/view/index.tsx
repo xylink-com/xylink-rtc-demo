@@ -1,7 +1,5 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Button, Row, message, Dropdown, Menu, Modal } from 'antd';
-import { MenuInfo } from 'rc-menu/lib/interface';
-import { DownOutlined } from '@ant-design/icons';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { message, Modal } from 'antd';
 import xyRTC, {
   Client,
   Stream,
@@ -30,52 +28,44 @@ import {
   IAudioTrack,
   TMeetingVideoStatus,
   TMeetingAudioStatus,
-  ISetting
-} from '../type/index';
-import { SERVER, ACCOUNT, THIRD } from '../utils/config';
-import { DEFAULT_LOCAL_USER, DEFAULT_DEVICE, MAX_PARTICIPANT_COUNT_SHOW } from "../enum/index";
-import { TEMPLATE } from '../utils/template';
-import { getLayoutIndexByRotateInfo, getScreenInfo, calculateBaseLayoutList } from '../utils/index';
-import Video from './Video';
-import Audio from './Audio';
-import MicLevel from "./MicLevel"
-import Internels from './Internels';
-import store from '../utils/store';
-import Login from './Login';
-import Setting from './Setting';
-import Barrage from './Barrage';
-import InOutReminder from './InOutReminder';
-import Hold from "./Hold";
-import Participant from "./Participant";
-import cloneDeep from 'clone-deep'
-import { isMobile, isPc } from "../utils/browser";
-import '../style/index.scss';
+  ISetting,
+  IUser,
+} from '@/type/index';
+import { SERVER, ACCOUNT } from '@/utils/config';
+import { DEFAULT_LOCAL_USER, DEFAULT_DEVICE, MAX_PARTICIPANT_COUNT_SHOW } from "@/enum/index";
+import { TEMPLATE } from '@/utils/template';
+import { getLayoutIndexByRotateInfo, getScreenInfo, calculateBaseLayoutList } from '@/utils/index';
+import Video from '@/component/Video';
+import Audio from '@/component/Audio';
+import Internels from '@/component/Internels';
+import store from '@/utils/store';
+import Login from '@/component/Login';
+import Setting from '@/component/Setting';
+import Barrage from '@/component/Barrage';
+import InOutReminder from '@/component/InOutReminder';
+import Hold from "@/component/Hold";
+import Participant from "@/component/Participant";
+import MeetingLoading from '@/component/Loading';
+import SVG from '@/component/Svg';
+import More from '@/component/More';
+import EndCall from '@/component/EndCall';
+import VideoButton from '@/component/VideoButton';
+import AudioButton from '@/component/AudioButton';
+import MeetingHeader from '@/component/Header';
+import PromptInfo from '@/component/PromptInfo';
 
-// auto/custom 两种模式
-const LAYOUT: 'AUTO' | 'CUSTOM' = 'AUTO';
+import cloneDeep from 'clone-deep'
+import { isMobile, isPc } from "@/utils/browser";
+
+import './index.scss';
+
+
 const elementId = 'meeting';
 
 let restartCount = 0; // 音频播放失败count
 
 function Home() {
-  const { phone, password, meeting, meetingPassword, meetingName, muteVideo, muteAudio, localHide } =
-    store.get('xy-user') || DEFAULT_LOCAL_USER;
-
-
-  const [templateMode, setTemplateMode] = useState(() => {
-    const val = store.get('xy-sdk-template-mode');
-
-    return val || LAYOUT;
-  });
-
-  // 是否是第三方Demo版本
-  const [isThird] = useState(THIRD);
-  // 呼叫状态
-  const [callMeeting, setCallMeeting] = useState(false);
-  // 是否呼叫中
-  const [callLoading, setCallLoading] = useState(false);
-  // 登录/呼叫数据
-  const [user, setUser] = useState({
+  const {
     phone,
     password,
     meeting,
@@ -83,14 +73,37 @@ function Home() {
     meetingName,
     muteVideo,
     muteAudio,
-    localHide
+    localHide,
+    layoutMode,
+    isThird,
+    extUserId } =
+    store.get('xy-user') || DEFAULT_LOCAL_USER;
+
+  // 呼叫状态
+  const [callMeeting, setCallMeeting] = useState(false);
+  // 是否呼叫中
+  const [callLoading, setCallLoading] = useState(false);
+  // 登录/呼叫数据
+  const [user, setUser] = useState<IUser>({
+    phone,
+    password,
+    meeting,
+    meetingPassword,
+    meetingName,
+    muteVideo,
+    muteAudio,
+    localHide,
+    layoutMode,
+    isThird,
+    extUserId
   });
+
   const [callInfo, setCallInfo] = useState<IConferenceInfo>({
     avatar: '',
     displayName: '',
     numberType: 'CONFERENCE',
     number: '',
-    callNumber: ""
+    callNumber: ''
   });
   // 参会成员数据，包含stream，roster，postion等信息，最终依赖layout的数据进行画面布局、渲染、播放、状态显示
   const [layout, setLayout] = useState<any>([]);
@@ -117,12 +130,18 @@ function Home() {
   const [handStatus, setHandStatus] = useState(false);
   // 是否有字幕或点名
   const [subTitle, setSubTitle] = useState<ISubTitleContent>({ action: 'cancel', content: '' });
-  // contentURI
-  const [contentUri, setContentUri] = useState('');
+  // content
+  const [content, setContent] = useState<IRoster | null>(null);
+  // 主会场
+  const [chairman, setChairman] = useState({
+    chairmanUri: '', // 主会场是否入会
+    hasChairman: false, // 是否有设置主会场
+    isLocal: false // 主会场是否是local
+  });
   // current forceLayout roster id
   const [forceLayoutId, setForceLayoutId] = useState('');
   // 桌面布局模式（语音激励模式/画廊模式）
-  const [layoutModel, setLayoutModel] = useState('speaker');
+  const [templateMode, setTemplateMode] = useState('speaker');
   // 会议成员数量
   const [participantsCount, setParticipantsCount] = useState(0);
   // 开启content的状态
@@ -133,16 +152,13 @@ function Home() {
   // 是否是调试模式（开启则显示所有画面的呼叫数据）
   const [debug, setDebug] = useState(false);
   const [onhold, setOnhold] = useState(false);
-
   const [settingVisible, setSettingVisible] = useState(false);
-
   const [selectedDevice, setSelectedDevice] = useState<ISelectedDevice>(DEFAULT_DEVICE.nextDevice);
   const [permission, setPermission] = useState<ICurrentPermission>({
     camera: '',
     microphone: ''
   });
-  const [version] = useState(xyRTC.version);
-
+  const [contentIsDisabled, setContentIsDisabled] = useState(false);
   const [pageStatus, setPageStatus] = useState({
     status: true, // 是否分页
     previous: false, // 上一页
@@ -159,34 +175,9 @@ function Home() {
   const client = useRef<Client | null>(null);
   const stream = useRef<Stream | null>(null);
   const onholdRef = useRef(false);
-  const bgmAudioRef = useRef<HTMLAudioElement>(null);
   const rotationInfoRef = useRef<IRotationInfoTotalItem[]>([]);
   const nextLayoutListRef = useRef([]);
   const confChangeInfoRef = useRef<IConfInfo>();
-
-  useEffect(() => {
-    // 设置log server
-    const { logServer } = SERVER;
-
-    xyRTC.logger.setLogServer(logServer);
-
-  }, [])
-
-  useEffect(() => {
-    // 入会背景音
-    if (bgmAudioRef.current) {
-      if (callLoading) {
-        const devices = store.get('selectedDevice') || DEFAULT_DEVICE.nextDevice;
-
-        xyRTC.setOutputAudioDevice(
-          bgmAudioRef.current,
-          devices?.audioOutput?.deviceId || 'default'
-        );
-      } else {
-        bgmAudioRef.current && bgmAudioRef.current.pause();
-      }
-    }
-  }, [callLoading]);
 
   useEffect(() => {
     // 入会成功 如果检测到权限拒绝，则自动关闭摄像头、麦克风
@@ -229,7 +220,7 @@ function Home() {
   };
 
   // 结束会议操作
-  const stop = () => {
+  const stop = useCallback(() => {
     // 重置audio、video状态
     setAudio(muteAudio ? 'muteAudio' : 'unmuteAudio');
     setVideo(muteVideo ? 'muteVideo' : 'unmuteVideo');
@@ -254,7 +245,7 @@ function Home() {
 
     client.current = null;
     stream.current = null;
-  };
+  }, [muteAudio, muteVideo]);
 
   // CUSTOM布局 计算页码信息
   const calcPageInfo = () => {
@@ -347,7 +338,6 @@ function Home() {
     // 会议室信息
     client.on('conference-info', (e: IConferenceInfo) => {
       setCallInfo(e);
-      console.log('conference info:', e)
     });
 
     // 退会消息监听，注意此消息很重要，内部的会议挂断都是通过此消息通知
@@ -367,14 +357,17 @@ function Home() {
     // client.requestNewLayout请求后，会回调custom-layout数据，包含有请求的视频画面数据
     client.on('conf-change-info', (e: IConfInfo) => {
       console.log('demo get conf change info: ', e);
-      const { contentUri } = e;
+      const { chairManUrl } = e;
 
       confChangeInfoRef.current = e;
 
-      setContentUri(contentUri);
+      setChairman((chairman) => ({
+        ...chairman,
+        chairmanUri: chairManUrl
+      }));
 
       // CUSTOM 模式
-      if (templateMode === 'CUSTOM') {
+      if (user.layoutMode === 'CUSTOM') {
         const cacheCustomPageInfo: IPageInfo = calcPageInfo();
 
         customRequestLayout(cacheCustomPageInfo);
@@ -457,10 +450,17 @@ function Home() {
 
     // 麦克风状态
     client.on('meeting-control', (e: IMeetingControl) => {
-      const { disableMute, muteOperation } = e;
+      const { disableMute, muteOperation, contentIsDisabled, chairmanUri } = e;
       let info = '';
 
       setDisableAudio(disableMute);
+      setContentIsDisabled(contentIsDisabled);
+
+      setChairman((chairman) => ({
+        ...chairman,
+        hasChairman: !!chairmanUri,
+        isLocal: false
+      }));
 
       if (muteOperation === 'muteAudio' && disableMute) {
         info = '主持人已强制静音，如需发言，请点击“举手发言”';
@@ -502,6 +502,11 @@ function Home() {
       setSenderStatus(e);
     });
 
+    // content
+    client.on('content', (e: { data: IRoster }) => {
+      setContent(e.data);
+    });
+
     // 字幕、点名消息
     client.on('sub-title', (e: ISubTitleContent) => {
       setSubTitle(e);
@@ -521,7 +526,7 @@ function Home() {
 
       // 当手机竖屏入会，或者分享的竖屏的内容时
       // 自定义布局需要手动计算视频画面的旋转信息
-      if (templateMode === 'CUSTOM') {
+      if (user.layoutMode === 'CUSTOM') {
         rotationInfoRef.current = e;
         // 计算屏幕旋转信息
         nextLayoutListRef.current = calculateRotate();
@@ -555,7 +560,7 @@ function Home() {
 
     // AUTO布局 当前模板类型
     client.on('template-mode', (mode: IMode) => {
-      setLayoutModel(mode);
+      setTemplateMode(mode);
     });
 
     // 出入会消息
@@ -622,6 +627,11 @@ function Home() {
         }
       }
     );
+
+    // current forceLayout roster id
+    client.on('force-full-screen', (id: string) => {
+      setForceLayoutId(id);
+    });
   };
 
   // 处理参会者消息
@@ -708,17 +718,15 @@ function Home() {
     let callStatus = true;
 
     try {
-      const { meeting, meetingPassword, meetingName, muteAudio, muteVideo } = user;
+      const { meeting = '', meetingPassword, meetingName, muteAudio, muteVideo, layoutMode, extUserId = '' } = user;
       const { wssServer, httpServer, logServer } = SERVER;
       const { clientId } = ACCOUNT;
 
-      setCallInfo({
-        avatar: '',
-        displayName: meetingName,
-        numberType: 'CONFERENCE',
+      setCallInfo((info) => ({
+        ...info,
         number: meeting,
         callNumber: meeting
-      });
+      }));
 
       // 这里三方可以根据环境修改sdk log等级
       // xyRTC.logger.setLogLevel("NONE");
@@ -735,14 +743,14 @@ function Home() {
         // 使用哪一种布局方式：
         // AUTO：自动布局，第三方只需要监听layout回调消息即可渲染布局和视频画面
         // CUSTOM：自定义布局，灵活性更高，但是实现较为复杂，自定义控制参会成员的位置、大小和画面质量
-        layout: templateMode,
+        layout: layoutMode,
         container: {
           // AUTO布局时，自定义指定Layout显示容器
           // CUSTOM布局时，可以使用此元素自行计算显示容器的大小和每个参会成员的位置&大小信息
           elementId,
           // AUTO布局时，Layout容器相对于elementId元素空间的偏移量，四个值分别对应：[上、下、左、右]
           // 如果没有配置elementId元素，默认使用Body空间大小计算信息
-          offset: [32, 60, 20, 20]
+          offset: [0, 0]
         },
         // 隐藏 Local 画面配置项
         localHide,
@@ -762,19 +770,20 @@ function Home() {
        */
       let result: any;
 
-      if (isThird) {
+      if (user.isThird) {
         const { extId } = ACCOUNT;
 
         result = await client.current.loginExternalAccount({
           // 用户名自行填写
-          displayName: 'thirdName',
-          extId
+          displayName: meetingName || 'thirdName',
+          extId,
+          extUserId
         });
       } else {
         // 小鱼登录
         result = await client.current.loginXYlinkAccount(
-          user.phone,
-          user.password);
+          user.phone || '',
+          user.password || '');
       }
 
       console.log("result: ", result);
@@ -843,10 +852,10 @@ function Home() {
   };
 
   const onChangeInput = (value: any, type: string) => {
-    const inputVal = value;
+    const users = { ...user, [type]: value };
 
-    const users = { ...user, [type]: inputVal };
     store.set('xy-user', users);
+
     setUser(users);
 
     if (type === "muteVideo") {
@@ -954,25 +963,9 @@ function Home() {
     onAudioOperate();
   };
 
-  // 上传呼叫日志
-  const upload = async () => {
-    const result = await xyRTC.logger.uploadLog(user.meetingName, user.phone);
-
-    if (result) {
-      message.info('上传成功');
-    } else {
-      message.info('上传失败');
-    }
-  };
-
-  // 下载呼叫数据到本地
-  const download = async () => {
-    await xyRTC.logger.downloadLog();
-  };
-
   // 切换布局
   const switchLayout = async () => {
-    await client.current?.switchLayout(templateMode);
+    await client.current?.switchLayout();
   };
 
   // 自定义布局分页
@@ -1021,7 +1014,7 @@ function Home() {
   const switchPage = (type: 'previous' | 'next' | 'home') => {
     setForceLayoutId(''); // 退出全屏
 
-    if (templateMode === "CUSTOM") {
+    if (user.layoutMode === "CUSTOM") {
       customSwitchPage(type);
       return;
     }
@@ -1070,64 +1063,16 @@ function Home() {
 
         return (
           <Video
-            client={client.current}
-            model={layoutModel}
+            client={client.current!}
+            model={templateMode}
             item={item}
             key={id}
             id={id}
             forceLayoutId={forceLayoutId}
-            setForceLayoutId={setForceLayoutId}
           ></Video>
         );
       });
-  };
-
-  let audioStatus = '取消静音';
-
-  if (audio === 'unmuteAudio') {
-    audioStatus = disableAudio ? '结束发言' : '静音';
-  } else if (audio === 'muteAudio') {
-    if (disableAudio) {
-      audioStatus = handStatus ? '取消举手' : '举手发言';
-    } else {
-      audioStatus = '取消静音';
-    }
   }
-
-  const renderMeetingLoading = () => {
-
-    if (callMeeting && callLoading) {
-      return (
-        <div className="loading">
-          <div className="loading-content">
-            <div className="avatar">
-              <img
-                src="https://cdn.xylink.com/wechatMP/images/device_cm_ios%402x.png"
-                alt="nemo-avatar"
-              />
-            </div>
-            <div className="name">正在呼叫 {user.meeting}</div>
-            <div
-              className="stop"
-              onClick={() => {
-                stop();
-              }}
-            >
-              <img src="https://cdn.xylink.com/wechatMP/images/end.png" alt="end-call" />
-            </div>
-            <audio
-              ref={bgmAudioRef}
-              autoPlay
-              loop
-              src="https://cdn.xylink.com/wechatMP/ring.ogg"
-            ></audio>
-          </div>
-        </div>
-      );
-    }
-
-    return <img src="https://cdn.xylink.com/wechatMP/images/meeting_bg.png" style={{ "display": "none" }} alt="" />;
-  };
 
   // 停止分享content
   const stopShareContent = () => {
@@ -1177,13 +1122,6 @@ function Home() {
   const onToggleSetting = () => {
     setSettingVisible(!settingVisible);
   }
-
-  const handleSwitchTemplateMode = (e: MenuInfo) => {
-    const val = e.key;
-
-    store.set('xy-sdk-template-mode', val);
-    setTemplateMode(val);
-  };
 
   const getParticipantsMaxCount = () => {
     const count = participantsCount;
@@ -1267,27 +1205,38 @@ function Home() {
 
         setSelectedDevice(data['selectedDevice']!);
       } catch (err) { }
+
+      return;
     }
 
     if (data.hasOwnProperty('localHide')) {
-
-      onChangeInput(data['localHide'], 'localHide');
-
-      if (client) {
-        toggleLocal();
-      }
+      toggleLocal();
     }
+
+    const key = Object.keys(data)[0];
+    const value = data[key as keyof ISetting];
+
+    onChangeInput(value, key);
   }
 
   const renderMeeting = () => {
     if (callMeeting && !callLoading && !onhold) {
       return (
         <>
-          <div className="meeting-header">
-            <span>
-              {user.meeting}-({participantsCount}人)
-            </span>
-          </div>
+          <MeetingHeader
+            callInfo={callInfo}
+            onToggleSetting={onToggleSetting}
+            switchDebug={switchDebug}
+            stopMeeting={stop}
+          />
+
+          <PromptInfo
+            forceLayoutId={forceLayoutId}
+            chairman={chairman}
+            content={content}
+            localHide={meeting.localHide}
+            isLocalShareContent={shareContentStatus}
+          />
 
           <div className="meeting-content" id="meeting">
             {layout.length > 1 && pageStatus.status && pageStatus.previous && (
@@ -1342,79 +1291,56 @@ function Home() {
           </div>
 
           <div className="meeting-footer">
-            <div>
-              <Button
-                onClick={() => {
-                  stop();
-                }}
-                type="primary"
-                size="small"
-              >
-                挂断
-              </Button>
-            </div>
-            <div>
-              <Button
+            <div className='middle'>
+              <More onToggleSetting={onToggleSetting} />
+
+              <div
                 onClick={() => {
                   callInfo.numberType !== 'APP' && setParticipantVisible(true);
                 }}
-                type="primary"
-                size="small"
-                disabled={callInfo.numberType === 'APP'}>
-                参会者{getParticipantsMaxCount()}
-              </Button>
-            </div>
-            <div>
-              <Button onClick={audioOperate} type="primary" size="small">
-                {audioStatus}
-              </Button>
-            </div>
-            <div>
-              <Button onClick={videoOperate} type="primary" size="small">
-                {video === 'unmuteVideo' ? '关闭摄像头' : '开启摄像头'}
-              </Button>
-            </div>
-            <div>
-              <Button onClick={switchLayout} type="primary" size="small">
-                切换布局
-              </Button>
-            </div>
-            <div>
-              <Button onClick={switchDebug} type="primary" size="small">
-                调试：{debug ? 'Yes' : 'No'}
-              </Button>
-            </div>
+                className={`button host ${callInfo.numberType === 'APP' ? 'disabled-button' : ''
+                  }`}>
+                <SVG icon="meeting_host" />
+                <div className="title">参会者</div>
+                <div className="tag">{getParticipantsMaxCount()}</div>
+              </div>
 
-            {
-              isPc && (shareContentStatus ? (
-                <div>
-                  <Button onClick={stopShareContent} type="primary" size="small">
-                    结束共享
-                  </Button>
+              <div className='button layout' onClick={switchLayout}>
+                <SVG icon="layout" />
+                <div className="title">切换布局</div>
+              </div>
+
+              {shareContentStatus ? (
+                <div onClick={stopShareContent} className="button button-warn share-stop">
+                  <SVG icon="share_stop" type="danger" />
+                  <div className="title">结束共享</div>
                 </div>
               ) : (
-                <div>
-                  <Button onClick={shareContent} type="primary" size="small">
-                    共享
-                  </Button>
+                <div
+                  onClick={shareContent}
+                  className={`button share ${contentIsDisabled ? 'disabled-button' : ''}`}
+                >
+                  <SVG icon="share" />
+                  <div className="title">共享</div>
                 </div>
-              ))
-            }
+              )}
 
-            <div>
-              <MicLevel stream={stream.current} audio={audio as 'muteAudio' | 'unmuteAudio'} />
-            </div>
-            <div>
-              <Button onClick={onToggleSetting} type="primary" size="small">
-                设置
-              </Button>
+              <div className="line" />
+
+              <AudioButton permission={permission} audio={audio} disableAudio={disableAudio} handStatus={handStatus} stream={stream.current!} audioOperate={audioOperate} />
+
+              <VideoButton permission={permission} video={video} videoOperate={videoOperate} />
+
+              <EndCall
+                stopMeeting={stop}
+              />
             </div>
           </div>
 
           {participantVisible && (
             <Participant
               client={client.current!}
-              contentUri={contentUri}
+              contentUri={content?.endpointId || ''}
               rosters={rosters}
               visible={participantVisible}
               count={participantsCount}
@@ -1434,66 +1360,20 @@ function Home() {
     return null;
   };
 
-  const templateModeMenu = (
-    <Menu onClick={handleSwitchTemplateMode}>
-      <Menu.Item key="CUSTOM">
-        <div>CUSTOM</div>
-      </Menu.Item>
-      <Menu.Item key="AUTO">
-        <div>AUTO</div>
-      </Menu.Item>
-    </Menu>
-  );
-
-  const renderForm = () => {
-    if (!callMeeting && !callLoading) {
-      return (
-        <div className="login">
-          <h1 className="title">XY RTC DEMO</h1>
-          <div className="sub-title">
-            <span>布局模式：</span>
-            <Dropdown overlay={templateModeMenu}>
-              <span style={{ marginRight: '18px' }}>
-                {templateMode}
-                <DownOutlined />
-              </span>
-            </Dropdown>
-
-            <Button size="small" type="text" onClick={upload}>
-              上传日志
-            </Button>
-
-            <Button size="small" type="text" onClick={download}>
-              下载日志
-            </Button>
-          </div>
-
-          <Row justify="center">
-            <Login
-              isThird={isThird}
-              onHandleSubmit={handleSubmit}
-              user={user}
-              onChangeInput={onChangeInput}
-            ></Login>
-          </Row>
-
-          <div className="setting">
-            <span style={{ cursor: 'pointer' }} onClick={onToggleSetting}>设置</span>
-          </div>
-
-          <div className="copyright">版本：{version}</div>
-        </div>
-      );
-    }
-
-    return null;
-  };
-
   return (
     <div className="container" id="container">
-      {renderForm()}
+      {/* 加入会议 */}
+      {!callMeeting && !callLoading &&
+        <Login
+          user={user}
+          onChangeInput={onChangeInput}
+          onHandleSubmit={handleSubmit}
+          onToggleSetting={onToggleSetting}
+        ></Login>
+      }
 
-      {renderMeetingLoading()}
+      {/* 正在呼叫 */}
+      {callMeeting && callLoading && <MeetingLoading callInfo={callInfo} stopMeeting={stop} />}
 
       {/* 等候室、被设置呼叫等待 */}
       {callMeeting && !callLoading && onhold && <Hold callInfo={callInfo} stopMeeting={stop} />}
@@ -1503,7 +1383,8 @@ function Home() {
       {
         settingVisible &&
         <Setting
-          setting={{ localHide, selectedDevice }}
+          isInMeeting={callMeeting && !callLoading && !onhold}
+          setting={{ localHide: user.localHide, isThird: user.isThird, selectedDevice, layoutMode: user.layoutMode }}
           visible={settingVisible}
           onCancel={onToggleSetting}
           onSetting={onSaveSetting}
